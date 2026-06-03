@@ -1,0 +1,352 @@
+
+<h2 class="sr-only">Interactive visualization of the method of characteristics for linear and Burgers equations</h2>
+<style>
+  .ctrl { display:flex; align-items:center; gap:10px; margin-bottom:8px; font-size:14px; color:var(--color-text-secondary); }
+  .ctrl input[type=range] { flex:1; }
+  .val { font-size:14px; font-weight:500; min-width:40px; color:var(--color-text-primary); }
+  canvas { display:block; width:100%; border-radius:var(--border-radius-md); border:0.5px solid var(--color-border-tertiary); background:var(--color-background-primary); }
+  .panels { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:10px; }
+  .panel-label { font-size:12px; color:var(--color-text-secondary); margin-bottom:4px; }
+  .eq-box { background:var(--color-background-secondary); border-radius:var(--border-radius-md); padding:10px 14px; font-size:13px; color:var(--color-text-secondary); margin-bottom:10px; line-height:1.9; }
+  .eq-box span { font-weight:500; color:var(--color-text-primary); }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; }
+  .tab { padding:6px 14px; border-radius:var(--border-radius-md); border:0.5px solid var(--color-border-secondary); font-size:13px; cursor:pointer; background:var(--color-background-primary); color:var(--color-text-secondary); }
+  .tab.active { background:var(--color-background-secondary); color:var(--color-text-primary); font-weight:500; border-color:var(--color-border-primary); }
+</style>
+
+<div style="padding:1rem 0;">
+
+<div class="tabs">
+  <button class="tab active" id="tab-linear" onclick="setMode('linear')">Linear transport</button>
+  <button class="tab" id="tab-burgers" onclick="setMode('burgers')">Burgers (nonlinear)</button>
+</div>
+
+<div class="eq-box" id="eqbox">
+  Mode: <span id="eq-desc">u_t + c·u_x = 0</span> &nbsp;·&nbsp;
+  characteristic speed: <span id="eq-speed">c = constant</span> &nbsp;·&nbsp;
+  at query point x = <span id="eq-x">0.00</span>, t = <span id="eq-t">1.00</span>: &nbsp;
+  traced back to x₀ = <span id="eq-x0">0.00</span> &nbsp;→&nbsp; u = <span id="eq-u">—</span>
+</div>
+
+<div class="ctrl" id="ctrl-c">
+  <span style="min-width:56px">speed c</span>
+  <input type="range" id="cslider" min="-2" max="2" step="0.1" value="1">
+  <span class="val" id="c_out">1.0</span>
+</div>
+
+<div class="ctrl">
+  <span style="min-width:56px">query x</span>
+  <input type="range" id="xslider" min="-3" max="3" step="0.05" value="0">
+  <span class="val" id="x_out">0.00</span>
+</div>
+
+<div class="ctrl">
+  <span style="min-width:56px">query t</span>
+  <input type="range" id="tslider" min="0.05" max="2.5" step="0.05" value="1.2">
+  <span class="val" id="t_out">1.20</span>
+</div>
+
+<div class="panels">
+  <div>
+    <div class="panel-label" id="label-left">(x, t)-plane — characteristic lines</div>
+    <canvas id="xtCanvas" height="260"></canvas>
+  </div>
+  <div>
+    <div class="panel-label">u(x, t) — solution profile at current t</div>
+    <canvas id="profileCanvas" height="260"></canvas>
+  </div>
+</div>
+
+<div style="font-size:13px; color:var(--color-text-secondary); line-height:1.8;">
+  <span style="display:inline-block;width:14px;height:2px;background:#378ADD;margin-right:5px;vertical-align:middle;border-radius:2px;"></span>characteristic lines &nbsp;
+  <span style="display:inline-block;width:14px;height:2px;background:#E24B4A;margin-right:5px;vertical-align:middle;border-radius:2px;"></span>query characteristic (traced back) &nbsp;
+  <span style="display:inline-block;width:8px;height:8px;background:#E24B4A;margin-right:5px;vertical-align:middle;border-radius:50%;"></span>query point (x, t) &nbsp;
+  <span style="display:inline-block;width:8px;height:8px;background:#639922;margin-right:5px;vertical-align:middle;border-radius:50%;"></span>x₀ on initial line &nbsp;
+  <span id="legend-cross" style="display:none">
+    <span style="display:inline-block;width:8px;height:8px;background:#EF9F27;margin-right:5px;vertical-align:middle;border-radius:50%;"></span>crossing point (shock forms here)
+  </span>
+</div>
+
+</div>
+
+<script>
+let mode = 'linear';
+
+const cSlider = document.getElementById('cslider');
+const xSlider = document.getElementById('xslider');
+const tSlider = document.getElementById('tslider');
+const cOut    = document.getElementById('c_out');
+const xOut    = document.getElementById('x_out');
+const tOut    = document.getElementById('t_out');
+
+function u0(x) {
+  return Math.sin(Math.PI * x / 2);
+}
+
+function charSpeed(u) {
+  if (mode === 'linear') return parseFloat(cSlider.value);
+  return u;
+}
+
+function dpr() { return window.devicePixelRatio || 1; }
+function resize(canvas) {
+  const r = dpr(), w = canvas.offsetWidth, h = canvas.offsetHeight;
+  canvas.width = w*r; canvas.height = h*r;
+  const ctx = canvas.getContext('2d'); ctx.scale(r,r);
+  return {w,h};
+}
+function gc(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('tab-linear').className = 'tab' + (m==='linear'?' active':'');
+  document.getElementById('tab-burgers').className = 'tab' + (m==='burgers'?' active':'');
+  document.getElementById('ctrl-c').style.display = m==='linear' ? 'flex' : 'none';
+  update();
+}
+
+function drawXT() {
+  const canvas = document.getElementById('xtCanvas');
+  const {w,h} = resize(canvas);
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,w,h);
+
+  const xMin=-3.5, xMax=3.5, tMax=2.5;
+  const pad={l:28,r:12,t:12,b:28};
+  const IW=w-pad.l-pad.r, IH=h-pad.t-pad.b;
+
+  function cx(x){ return pad.l + (x-xMin)/(xMax-xMin)*IW; }
+  function cy(t){ return pad.t + IH - t/tMax*IH; }
+
+  const border=gc('--color-border-tertiary');
+  const txt=gc('--color-text-secondary');
+
+  ctx.strokeStyle=border; ctx.lineWidth=0.5;
+  ctx.beginPath(); ctx.moveTo(pad.l,cy(0)); ctx.lineTo(pad.l+IW,cy(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx(0),pad.t); ctx.lineTo(cx(0),pad.t+IH); ctx.stroke();
+  ctx.font='11px var(--font-sans)'; ctx.fillStyle=txt; ctx.textAlign='center';
+  ctx.fillText('x', pad.l+IW-2, cy(0)+14);
+  ctx.textAlign='right'; ctx.fillText('t', cx(0)-4, pad.t+10);
+  [-3,-2,-1,1,2,3].forEach(v=>{
+    ctx.textAlign='center'; ctx.fillStyle=txt; ctx.fillText(v, cx(v), cy(0)+13);
+    ctx.strokeStyle=border; ctx.beginPath(); ctx.moveTo(cx(v),cy(0)-2); ctx.lineTo(cx(v),cy(0)+2); ctx.stroke();
+  });
+  [0.5,1,1.5,2,2.5].forEach(v=>{
+    ctx.textAlign='right'; ctx.fillStyle=txt; ctx.fillText(v.toFixed(1),cx(0)-4,cy(v)+4);
+    ctx.strokeStyle=border; ctx.beginPath(); ctx.moveTo(cx(0)-2,cy(v)); ctx.lineTo(cx(0)+2,cy(v)); ctx.stroke();
+  });
+
+  const qx = parseFloat(xSlider.value);
+  const qt = parseFloat(tSlider.value);
+
+  const x0vals = [];
+  for(let i=-10; i<=10; i++){
+    const x0 = i*0.5;
+    x0vals.push(x0);
+  }
+
+  let crossT = null, crossX = null;
+
+  if(mode==='burgers'){
+    for(let i=0; i<x0vals.length-1; i++){
+      const a = x0vals[i], b = x0vals[i+1];
+      const ua = u0(a), ub = u0(b);
+      if(Math.abs(ua-ub) > 0.001){
+        const t_cross = -( b - a ) / ( ub - ua );
+        if(t_cross > 0 && t_cross < tMax){
+          const xc = a + ua*t_cross;
+          if(crossT===null || t_cross < crossT){ crossT=t_cross; crossX=xc; }
+        }
+      }
+    }
+  }
+
+  x0vals.forEach(x0 => {
+    const u_init = u0(x0);
+    const speed = charSpeed(u_init);
+    const xEnd = x0 + speed * tMax;
+    const isQuery = Math.abs(x0 - (qx - charSpeed(u0(qx - charSpeed(u0(qx))*0)) * qt)) < 0.26;
+
+    ctx.strokeStyle = '#378ADD';
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(cx(x0), cy(0));
+    if(mode==='burgers' && crossT!==null){
+      const xAtCross = x0 + speed * crossT;
+      ctx.lineTo(cx(xAtCross), cy(crossT));
+    } else {
+      ctx.lineTo(cx(xEnd), cy(tMax));
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  });
+
+  if(mode==='burgers' && crossT!==null){
+    ctx.strokeStyle = '#EF9F27'; ctx.lineWidth=2; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(cx(crossX),cy(crossT)); ctx.lineTo(cx(crossX),cy(tMax)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle='#EF9F27';
+    ctx.beginPath(); ctx.arc(cx(crossX),cy(crossT),5,0,Math.PI*2); ctx.fill();
+    ctx.font='11px var(--font-sans)'; ctx.fillStyle='#854F0B'; ctx.textAlign='left';
+    ctx.fillText('shock forms t≈'+crossT.toFixed(2), cx(crossX)+8, cy(crossT)-4);
+    document.getElementById('legend-cross').style.display='inline';
+  } else {
+    document.getElementById('legend-cross').style.display='none';
+  }
+
+  let x0_query;
+  if(mode==='linear'){
+    const c = parseFloat(cSlider.value);
+    x0_query = qx - c*qt;
+  } else {
+    x0_query = qx;
+    for(let iter=0; iter<50; iter++){
+      const f = x0_query + u0(x0_query)*qt - qx;
+      const df = 1 + Math.PI/2 * Math.cos(Math.PI*x0_query/2) * qt;
+      const dx = f/df;
+      x0_query -= dx;
+      if(Math.abs(dx)<1e-8) break;
+    }
+  }
+
+  const u_query = u0(x0_query);
+  const speed_query = charSpeed(u_query);
+
+  ctx.strokeStyle='#E24B4A'; ctx.lineWidth=2.5;
+  ctx.beginPath();
+  ctx.moveTo(cx(x0_query), cy(0));
+  ctx.lineTo(cx(qx), cy(qt));
+  ctx.stroke();
+
+  ctx.fillStyle='#E24B4A';
+  ctx.beginPath(); ctx.arc(cx(qx),cy(qt),6,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#639922';
+  ctx.beginPath(); ctx.arc(cx(x0_query),cy(0),6,0,Math.PI*2); ctx.fill();
+
+  ctx.strokeStyle=gc('--color-border-secondary'); ctx.lineWidth=0.5; ctx.setLineDash([3,3]);
+  ctx.beginPath(); ctx.moveTo(cx(qx),cy(qt)); ctx.lineTo(cx(qx),cy(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx(x0_query),cy(0)); ctx.lineTo(cx(x0_query),cy(0)); ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.font='11px var(--font-sans)';
+  ctx.fillStyle='#A32D2D'; ctx.textAlign='center';
+  ctx.fillText('('+qx.toFixed(1)+', '+qt.toFixed(1)+')', cx(qx), cy(qt)-10);
+  ctx.fillStyle='#3B6D11';
+  ctx.fillText('x₀='+x0_query.toFixed(2), cx(x0_query), cy(0)+20);
+
+  return {x0_query, u_query, speed_query};
+}
+
+function drawProfile(x0_query, u_query) {
+  const canvas = document.getElementById('profileCanvas');
+  const {w,h} = resize(canvas);
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,w,h);
+
+  const qt = parseFloat(tSlider.value);
+  const qx = parseFloat(xSlider.value);
+  const xMin=-3.5, xMax=3.5;
+  const uMin=-1.5, uMax=1.5;
+  const pad={l:28,r:12,t:16,b:28};
+  const IW=w-pad.l-pad.r, IH=h-pad.t-pad.b;
+
+  function cx(x){ return pad.l+(x-xMin)/(xMax-xMin)*IW; }
+  function cy(u){ return pad.t+IH-(u-uMin)/(uMax-uMin)*IH; }
+
+  const border=gc('--color-border-tertiary');
+  const txt=gc('--color-text-secondary');
+
+  ctx.strokeStyle=border; ctx.lineWidth=0.5;
+  ctx.beginPath(); ctx.moveTo(pad.l,cy(0)); ctx.lineTo(pad.l+IW,cy(0)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx(0),pad.t); ctx.lineTo(cx(0),pad.t+IH); ctx.stroke();
+  ctx.font='11px var(--font-sans)'; ctx.fillStyle=txt;
+  ctx.textAlign='center'; ctx.fillText('x',pad.l+IW-2,cy(0)+14);
+  ctx.textAlign='right'; ctx.fillText('u',cx(0)-4,pad.t+10);
+  [-3,-2,-1,1,2,3].forEach(v=>{
+    ctx.textAlign='center'; ctx.fillStyle=txt; ctx.fillText(v,cx(v),cy(0)+13);
+    ctx.strokeStyle=border; ctx.beginPath(); ctx.moveTo(cx(v),cy(0)-2); ctx.lineTo(cx(v),cy(0)+2); ctx.stroke();
+  });
+
+  ctx.strokeStyle=gc('--color-border-secondary'); ctx.lineWidth=1; ctx.setLineDash([4,3]);
+  ctx.beginPath();
+  for(let i=0; i<=200; i++){
+    const x = xMin + (xMax-xMin)*i/200;
+    const y = u0(x);
+    if(i===0) ctx.moveTo(cx(x),cy(y)); else ctx.lineTo(cx(x),cy(y));
+  }
+  ctx.stroke(); ctx.setLineDash([]);
+  ctx.font='11px var(--font-sans)'; ctx.fillStyle=txt; ctx.textAlign='right';
+  ctx.fillText('u₀(x) at t=0', cx(3.3), cy(u0(3.3))-6);
+
+  ctx.strokeStyle='#378ADD'; ctx.lineWidth=2;
+  ctx.beginPath();
+  let started=false;
+  for(let i=0; i<=300; i++){
+    const x = xMin + (xMax-xMin)*i/300;
+    let ux;
+    if(mode==='linear'){
+      const c=parseFloat(cSlider.value);
+      ux = u0(x - c*qt);
+    } else {
+      let x0=x;
+      for(let iter=0;iter<50;iter++){
+        const f=x0+u0(x0)*qt-x;
+        const df=1+Math.PI/2*Math.cos(Math.PI*x0/2)*qt;
+        const dx=f/df; x0-=dx;
+        if(Math.abs(dx)<1e-8) break;
+      }
+      ux=u0(x0);
+    }
+    if(!isFinite(ux)||Math.abs(ux)>2){ started=false; continue; }
+    if(!started){ ctx.moveTo(cx(x),cy(ux)); started=true; }
+    else ctx.lineTo(cx(x),cy(ux));
+  }
+  ctx.stroke();
+
+  const u_at_query = u0(x0_query);
+  ctx.fillStyle='#E24B4A';
+  ctx.beginPath(); ctx.arc(cx(qx),cy(u_at_query),6,0,Math.PI*2); ctx.fill();
+
+  ctx.strokeStyle=gc('--color-border-secondary'); ctx.lineWidth=0.5; ctx.setLineDash([3,3]);
+  ctx.beginPath(); ctx.moveTo(cx(qx),cy(u_at_query)); ctx.lineTo(cx(qx),cy(0)); ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.font='11px var(--font-sans)'; ctx.fillStyle='#A32D2D'; ctx.textAlign='left';
+  ctx.fillText('u('+qx.toFixed(1)+',t)='+u_at_query.toFixed(3), cx(qx)+8, cy(u_at_query)-6);
+  ctx.fillStyle=txt; ctx.textAlign='left';
+  ctx.fillText('u(x,t='+qt.toFixed(2)+')', cx(-3.3), cy(u0(-3.3-parseFloat(mode==='linear'?parseFloat(cSlider.value)*qt:0)))-8);
+}
+
+function update() {
+  const qx = parseFloat(xSlider.value);
+  const qt = parseFloat(tSlider.value);
+  const c  = parseFloat(cSlider.value);
+
+  cOut.textContent = c.toFixed(1);
+  xOut.textContent = qx.toFixed(2);
+  tOut.textContent = qt.toFixed(2);
+
+  const {x0_query, u_query, speed_query} = drawXT();
+  drawProfile(x0_query, u_query);
+
+  document.getElementById('eq-x').textContent = qx.toFixed(2);
+  document.getElementById('eq-t').textContent = qt.toFixed(2);
+  document.getElementById('eq-x0').textContent = x0_query.toFixed(3);
+  document.getElementById('eq-u').textContent = u_query.toFixed(4);
+
+  if(mode==='linear'){
+    document.getElementById('eq-desc').textContent = 'u_t + c·u_x = 0';
+    document.getElementById('eq-speed').textContent = 'ẋ = c = '+c.toFixed(1)+' (constant)';
+  } else {
+    document.getElementById('eq-desc').textContent = 'u_t + (u²/2)_x = 0';
+    document.getElementById('eq-speed').textContent = 'ẋ = u(x₀) = '+u_query.toFixed(3)+' (varies)';
+  }
+}
+
+cSlider.addEventListener('input', update);
+xSlider.addEventListener('input', update);
+tSlider.addEventListener('input', update);
+window.addEventListener('resize', update);
+update();
+</script>
